@@ -97,9 +97,9 @@ export function createEmailProcessor(deps: ProcessorDeps) {
         where: { id: emailId, status: { in: CLAIMABLE } },
         data: { nextAttemptAt: allocation.retryAt },
       });
-      // Never re-run sooner than 20 ms: if this host's clock is ahead of Redis the
-      // job would otherwise spin on RESERVED until the clocks agree.
-      return postpone(job, token, new Date(Math.max(allocation.retryAt.getTime(), Date.now() + 20)));
+      // Wait the allocator's delay on this host's clock (not until retryAt, which is
+      // Redis time), and never less than 20 ms, so clock skew cannot cause a spin.
+      return postpone(job, token, new Date(Date.now() + Math.max(allocation.retryInMs, 20)));
     }
     deps.metrics?.granted();
 

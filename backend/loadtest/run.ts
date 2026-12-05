@@ -238,7 +238,11 @@ async function deliveryRun(run: DeliveryRun) {
       .filter((line) => line.includes('email worker stopped'))
       .map((line) => (JSON.parse(line) as { stats: { granted: number; denied: Record<string, number> } }).stats),
   );
-  const denials = stats.reduce((sum, stat) => sum + Object.values(stat.denied).reduce((a, b) => a + b, 0), 0);
+  const denialsByReason: Record<string, number> = {};
+  for (const stat of stats) {
+    for (const [reason, count] of Object.entries(stat.denied)) denialsByReason[reason] = (denialsByReason[reason] ?? 0) + count;
+  }
+  const denials = Object.values(denialsByReason).reduce((a, b) => a + b, 0);
 
   return {
     ...run,
@@ -250,6 +254,7 @@ async function deliveryRun(run: DeliveryRun) {
     durationSeconds: Number(durationSeconds.toFixed(2)),
     driftMs: { p50: percentile(drift, 50), p95: percentile(drift, 95), p99: percentile(drift, 99), max: percentile(drift, 100) },
     allocatorDenialsPerEmail: stats.length === run.workers ? Number((denials / total).toFixed(2)) : null,
+    allocatorDenialsByReason: denialsByReason,
     overGrants: await overGrants(run.windowMs),
   };
 }

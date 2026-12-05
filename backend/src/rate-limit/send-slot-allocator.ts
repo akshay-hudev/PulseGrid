@@ -76,7 +76,7 @@ local function grant()
   redis.call('ZADD', grantsKey, now, member)
   redis.call('ZADD', slotsKey, now, member)
   touch()
-  return { 1, now, 'GRANTED', grantCount + 1 }
+  return { 1, now, 'GRANTED', grantCount + 1, now }
 end
 
 local reservationMember = 'r:' .. jobId
@@ -84,7 +84,7 @@ local reservedAt = tonumber(redis.call('ZSCORE', slotsKey, reservationMember))
 
 -- Woke up before its reserved slot (clock skew between client and Redis): keep it.
 if reservedAt and reservedAt > now then
-  return { 0, reservedAt, 'RESERVED', grantCount }
+  return { 0, reservedAt, 'RESERVED', grantCount, now }
 end
 
 -- Earliest instant a grant is allowed, looking only at real grants.
@@ -113,7 +113,7 @@ if reservedAt then
   end
   redis.call('ZADD', slotsKey, feasibleAt, reservationMember)
   touch()
-  return { 0, feasibleAt, reason, grantCount }
+  return { 0, feasibleAt, reason, grantCount, now }
 end
 
 -- A newcomer takes the next slot at the tail of the schedule (grants plus
@@ -139,14 +139,25 @@ end
 
 redis.call('ZADD', slotsKey, tail, reservationMember)
 touch()
-return { 0, tail, reason, grantCount }
+return { 0, tail, reason, grantCount, now }
 `;
 
 export type DenialReason = 'WINDOW_LIMIT' | 'MIN_GAP' | 'QUEUED' | 'RESERVED';
 
 export type Allocation =
   | { granted: true; at: Date; grantsInWindow: number }
-  | { granted: false; retryAt: Date; reason: DenialReason; grantsInWindow: number };
+  | {
+      granted: false;
+      retryAt: Date;
+      /**
+       * How long to wait, measured on the Redis clock. Callers should schedule
+       * their retry as `Date.now() + retryInMs` rather than at `retryAt`, so a
+       * worker whose clock runs ahead of Redis does not wake early and spin.
+       */
+      retryInMs: number;
+      reason: DenialReason;
+      grantsInWindow: number;
+    };
 
 export interface AcquireRequest {
   senderId: string;
@@ -223,7 +234,7 @@ export class SendSlotAllocator {
       request.jobId,
       randomUUID(),
     );
-    if (!Array.isArray(raw) || raw.length !== 4) {
+    if (!Array.isArray(raw) || raw.length !== 5) {
       throw new Error('Allocator returned a malformed response');
     }
 
@@ -231,10 +242,17 @@ export class SendSlotAllocator {
     const at = toSafeInteger(raw[1], 'timestamp');
     const reason = String(raw[2]);
     const grantsInWindow = toSafeInteger(raw[3], 'grant count');
+    const serverNow = toSafeInteger(raw[4], 'server time');
 
     if (granted) return { granted: true, at: new Date(at), grantsInWindow };
     if (!DENIAL_REASONS.has(reason)) throw new Error(`Allocator returned an unknown reason: ${reason}`);
-    return { granted: false, retryAt: new Date(at), reason: reason as DenialReason, grantsInWindow };
+    return {
+      granted: false,
+      retryAt: new Date(at),
+      retryInMs: Math.max(0, at - serverNow),
+      reason: reason as DenialReason,
+      grantsInWindow,
+    };
   }
 
   /** Drops a job's reservation (for example when the email is cancelled). */

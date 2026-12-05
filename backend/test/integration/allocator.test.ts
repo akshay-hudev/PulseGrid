@@ -123,6 +123,9 @@ describe('SendSlotAllocator', () => {
     if (!first.granted || second.granted) throw new Error('unreachable');
     expect(second.reason).toBe('MIN_GAP');
     expect(second.retryAt.getTime()).toBe(first.at.getTime() + 200);
+    // The wait is measured on the Redis clock, independent of this host's clock.
+    expect(second.retryInMs).toBeGreaterThan(0);
+    expect(second.retryInMs).toBeLessThanOrEqual(200);
   });
 
   it('never grants more than the limit to 200 simultaneous callers', async () => {
