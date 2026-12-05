@@ -6,6 +6,7 @@ RUN npm ci
 FROM dependencies AS builder
 WORKDIR /app
 COPY . .
+ENV NEXT_OUTPUT=standalone
 RUN npm run build
 
 FROM node:22-alpine AS runner

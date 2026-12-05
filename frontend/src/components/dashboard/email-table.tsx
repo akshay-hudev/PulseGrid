@@ -1,61 +1,60 @@
 'use client';
 
-import type { EmailRecord } from '@/lib/types';
-import { ExternalLink, Inbox, LoaderCircle, Trash2, TriangleAlert } from 'lucide-react';
+import { ApiError, apiFetch } from '@/lib/api';
+import { formatDateTime, formatRelative } from '@/lib/format';
+import { CANCELLABLE_STATUSES, type EmailRecord } from '@/lib/types';
+import { ExternalLink, Inbox, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
+import { StatusBadge } from './status-badge';
 
 interface EmailTableProps {
+  view: 'upcoming' | 'history';
   emails: EmailRecord[];
   loading: boolean;
-  mode: 'scheduled' | 'sent';
-  onDeleted: () => void | Promise<void>;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
+  onChanged: () => void;
 }
 
-const statusClass: Record<EmailRecord['status'], string> = {
-  SCHEDULED: 'status-scheduled',
-  QUEUED: 'status-queued',
-  SENDING: 'status-sending',
-  RETRYING: 'status-retrying',
-  SENT: 'status-sent',
-  FAILED: 'status-failed',
-  CANCELLED: 'status-failed',
-};
-
-function formatDate(value: string | null): string {
-  if (!value) return '—';
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value));
+function WhenCell({ email, view }: { email: EmailRecord; view: EmailTableProps['view'] }) {
+  if (view === 'history') {
+    return <time dateTime={email.completedAt ?? undefined}>{formatDateTime(email.completedAt)}</time>;
+  }
+  const deferred = email.nextAttemptAt && new Date(email.nextAttemptAt) > new Date(email.scheduledAt);
+  return (
+    <div className="when-cell">
+      <time dateTime={email.scheduledAt}>{formatDateTime(email.scheduledAt)}</time>
+      {deferred && email.nextAttemptAt && (
+        <small>
+          {email.status === 'RETRYING' ? 'Retry' : 'Rate limit: next slot'} {formatRelative(email.nextAttemptAt)}
+        </small>
+      )}
+    </div>
+  );
 }
 
-export function EmailTable({ emails, loading, mode, onDeleted }: EmailTableProps) {
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+export function EmailTable({ view, emails, loading, hasMore, loadingMore, onLoadMore, onChanged }: EmailTableProps) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  async function deleteEmail(email: EmailRecord): Promise<void> {
-    if (!window.confirm(`Delete the email to ${email.toEmail}? This cannot be undone.`)) return;
-    setDeletingId(email.id);
-    setDeleteError(null);
+  async function cancel(email: EmailRecord): Promise<void> {
+    if (!window.confirm(`Cancel the email to ${email.toEmail}? It stays in your history as cancelled.`)) return;
+    setBusyId(email.id);
+    setActionError(null);
     try {
-      const response = await fetch(`/api/backend/emails/${email.id}`, { method: 'DELETE' });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => null) as { error?: string } | null;
-        throw new Error(payload?.error ?? 'Unable to delete email');
-      }
-      await onDeleted();
-    } catch (error) {
-      setDeleteError(error instanceof Error ? error.message : 'Unable to delete email');
+      await apiFetch(`emails/${email.id}/cancel`, { method: 'POST' });
+      onChanged();
+    } catch (caught) {
+      setActionError(caught instanceof ApiError ? caught.message : 'Could not cancel the email');
     } finally {
-      setDeletingId(null);
+      setBusyId(null);
     }
   }
 
   if (loading) {
     return (
-      <div className="table-skeleton" aria-label="Loading emails">
+      <div className="table-skeleton" role="status" aria-label="Loading emails">
         {Array.from({ length: 5 }, (_, index) => <span key={index} />)}
       </div>
     );
@@ -64,66 +63,84 @@ export function EmailTable({ emails, loading, mode, onDeleted }: EmailTableProps
   if (emails.length === 0) {
     return (
       <div className="empty-state">
-        <div><Inbox size={23} /></div>
-        <h3>{mode === 'scheduled' ? 'No emails scheduled' : 'No sent emails yet'}</h3>
+        <Inbox size={28} aria-hidden="true" />
+        <h3>{view === 'upcoming' ? 'Nothing waiting to send' : 'No finished emails yet'}</h3>
         <p>
-          {mode === 'scheduled'
-            ? 'Schedule an email list and it will appear here.'
-            : 'Sent and failed emails will appear here.'}
+          {view === 'upcoming'
+            ? 'Schedule a batch and each recipient will appear here until it is sent.'
+            : 'Sent, failed and cancelled emails appear here, newest first.'}
         </p>
       </div>
     );
   }
 
   return (
-    <div className="manifest-wrap">
-      {deleteError && <p className="table-error" role="alert">{deleteError}</p>}
-      <table className="manifest-table">
+    <div className="table-wrap">
+      {actionError && <p className="inline-error" role="alert">{actionError}</p>}
+      <table className="email-table">
+        <caption className="sr-only">{view === 'upcoming' ? 'Emails waiting to be sent' : 'Finished emails'}</caption>
         <thead>
           <tr>
-            <th>Recipient</th>
-            <th>Subject</th>
-            <th>{mode === 'scheduled' ? 'Scheduled' : 'Sent'}</th>
-            <th>Status</th>
-            <th aria-label="Actions" />
+            <th scope="col">Recipient</th>
+            <th scope="col">Subject</th>
+            <th scope="col">{view === 'upcoming' ? 'Planned' : 'Finished'}</th>
+            <th scope="col">Status</th>
+            <th scope="col">Attempts</th>
+            <th scope="col"><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
           {emails.map((email) => (
             <tr key={email.id}>
-              <td><strong>{email.toEmail}</strong><small>{email.fromEmail}</small></td>
-              <td><span className="subject-cell">{email.subject}</span></td>
-              <td><time>{formatDate(mode === 'scheduled' ? email.scheduledAt : email.sentAt)}</time></td>
               <td>
-                <span className={`status-chip ${statusClass[email.status]}`}>
-                  <i />{email.status.toLowerCase()}
-                </span>
+                <strong className="cell-primary">{email.toEmail}</strong>
+                <small className="cell-secondary">from {email.fromEmail}</small>
               </td>
+              <td><span className="subject-cell">{email.subject}</span></td>
+              <td><WhenCell email={email} view={view} /></td>
+              <td>
+                <StatusBadge status={email.status} />
+                {email.lastError && email.status !== 'SENT' && (
+                  <details className="error-details">
+                    <summary><TriangleAlert size={12} aria-hidden="true" /> Last error</summary>
+                    <p>{email.lastError}</p>
+                  </details>
+                )}
+              </td>
+              <td className="numeric">{email.attemptCount}</td>
               <td>
                 <div className="row-actions">
-                  {email.previewUrl ? (
-                    <a className="icon-link" href={email.previewUrl} target="_blank" rel="noreferrer" aria-label="Open Ethereal preview">
-                      <ExternalLink size={15} />
+                  {email.previewUrl && (
+                    <a className="button button-ghost button-small" href={email.previewUrl} target="_blank" rel="noreferrer">
+                      Preview <ExternalLink size={13} aria-hidden="true" />
+                      <span className="sr-only">(Ethereal, opens in a new tab)</span>
                     </a>
-                  ) : email.lastError ? (
-                    <span className="error-hint" title={email.lastError}><TriangleAlert size={15} /></span>
-                  ) : null}
-                  <button
-                    className="delete-email-button"
-                    type="button"
-                    onClick={() => void deleteEmail(email)}
-                    disabled={deletingId === email.id || email.status === 'SENDING'}
-                    aria-label={`Delete email to ${email.toEmail}`}
-                    title={email.status === 'SENDING' ? 'Cannot delete while sending' : 'Delete email'}
-                  >
-                    {deletingId === email.id ? <LoaderCircle className="spinner" size={15} /> : <Trash2 size={15} />}
-                  </button>
+                  )}
+                  {CANCELLABLE_STATUSES.includes(email.status) && (
+                    <button
+                      type="button"
+                      className="button button-ghost button-small"
+                      onClick={() => void cancel(email)}
+                      disabled={busyId === email.id}
+                      aria-label={`Cancel email to ${email.toEmail}`}
+                    >
+                      {busyId === email.id ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : null}
+                      Cancel
+                    </button>
+                  )}
                 </div>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      {hasMore && (
+        <div className="load-more">
+          <button type="button" className="button button-secondary" onClick={onLoadMore} disabled={loadingMore}>
+            {loadingMore ? 'Loading…' : 'Load more'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
