@@ -39,9 +39,23 @@ async function syncGoogleUser(user: { email: string; name?: string | null; image
   return ((await response.json()) as { user: BackendUser }).user;
 }
 
+/**
+ * The visitor's IP, used only for the per-IP demo sign-in limit. Vercel's edge sets
+ * x-real-ip and x-forwarded-for itself and drops whatever the client sent, so on
+ * Vercel they cannot be spoofed. Behind any other proxy only the right-most
+ * x-forwarded-for entry (appended by that proxy) can be trusted; the left-most one is
+ * whatever the client claimed.
+ */
 function clientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  return forwarded || request.headers.get('x-real-ip') || 'unknown';
+  if (process.env.VERCEL === '1') {
+    const realIp = request.headers.get('x-real-ip')?.trim();
+    if (realIp) return realIp;
+  }
+  const hops = (request.headers.get('x-forwarded-for') ?? '')
+    .split(',')
+    .map((hop) => hop.trim())
+    .filter((hop) => hop.length > 0);
+  return hops.at(-1) ?? 'unknown';
 }
 
 export const { handlers, auth, signIn, signOut } = NextAuth({

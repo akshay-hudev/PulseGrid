@@ -13,6 +13,7 @@ export type ErrorCode =
   | 'PAYLOAD_TOO_LARGE'
   | 'RATE_LIMITED'
   | 'DEMO_LIMIT'
+  | 'DEMO_QUEUE_FULL'
   | 'SERVICE_UNAVAILABLE'
   | 'INTERNAL';
 

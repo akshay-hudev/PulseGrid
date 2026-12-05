@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { DelayedError, UnrecoverableError, type Job } from 'bullmq';
 import type { Config } from '../config/env';
-import { PermanentDeliveryError, messageIdFor, type DeliveryTransport } from '../delivery/transport';
+import { PermanentDeliveryError, messageIdFor, type DeliveryResult, type DeliveryTransport } from '../delivery/transport';
 import { EmailStatus, type PrismaClient } from '../generated/prisma/client';
 import { errorMessage } from '../lib/errors';
-import type { Logger } from '../lib/logger';
+import { errorFields, type Logger } from '../lib/logger';
 import type { EmailJobData } from '../queue/email-queue';
 import type { SendSlotAllocator } from '../rate-limit/send-slot-allocator';
 
@@ -24,6 +24,8 @@ export type ProcessOutcome =
 
 /** Rows in these states may be claimed for sending. */
 const CLAIMABLE: EmailStatus[] = [EmailStatus.SCHEDULED, EmailStatus.QUEUED, EmailStatus.RETRYING];
+/** Pauses between retries of the SENT write after the provider accepted a message. */
+const SENT_WRITE_RETRY_DELAYS_MS = [250, 1_000, 3_000];
 const TERMINAL: ReadonlySet<EmailStatus> = new Set([EmailStatus.SENT, EmailStatus.FAILED, EmailStatus.CANCELLED]);
 
 function backoffMs(previousFailures: number): number {
@@ -125,8 +127,9 @@ export function createEmailProcessor(deps: ProcessorDeps) {
       return { result: 'skipped', reason: 'row changed before it could be claimed' };
     }
 
+    let delivery: DeliveryResult;
     try {
-      const delivery = await transport.send({
+      delivery = await transport.send({
         emailId,
         messageId: messageIdFor(emailId),
         from: { name: email.senderAccount.displayName ?? email.senderAccount.email, address: email.senderAccount.email },
@@ -136,25 +139,6 @@ export function createEmailProcessor(deps: ProcessorDeps) {
         ...(email.batch.htmlBody ? { html: email.batch.htmlBody } : {}),
         sandboxOnly: email.user.isDemo || config.DELIVERY_MODE === 'sandbox',
       });
-
-      const sentAt = new Date();
-      const recorded = await prisma.email.updateMany({
-        where: { id: emailId, claimToken },
-        data: {
-          status: EmailStatus.SENT,
-          sentAt,
-          completedAt: sentAt,
-          providerMessageId: delivery.providerMessageId,
-          previewUrl: delivery.previewUrl,
-          lastError: null,
-          claimToken: null,
-          claimedAt: null,
-        },
-      });
-      if (recorded.count === 0) {
-        logger.warn({ emailId }, 'lease was taken over before SENT was recorded; a duplicate send is possible');
-      }
-      return { result: 'sent', providerMessageId: delivery.providerMessageId };
     } catch (error) {
       const attempts = job.opts.attempts ?? 1;
       const isFinalAttempt = job.attemptsMade + 1 >= attempts;
@@ -177,7 +161,48 @@ export function createEmailProcessor(deps: ProcessorDeps) {
       });
       throw error;
     }
+
+    // The provider has accepted the message. A database error from here on is not a
+    // delivery failure, so it must not be recorded as RETRYING or FAILED: that would
+    // resend the email, or show a delivered email as failed. Retry the write for a
+    // few seconds; if the database stays down the row keeps its SENDING lease and the
+    // at-least-once path applies.
+    const sentAt = new Date();
+    const recorded = await retryWrite(() =>
+      prisma.email.updateMany({
+        where: { id: emailId, claimToken },
+        data: {
+          status: EmailStatus.SENT,
+          sentAt,
+          completedAt: sentAt,
+          providerMessageId: delivery.providerMessageId,
+          previewUrl: delivery.previewUrl,
+          lastError: null,
+          claimToken: null,
+          claimedAt: null,
+        },
+      }),
+    ).catch((error: unknown) => {
+      logger.error({ emailId, providerMessageId: delivery.providerMessageId, ...errorFields(error) }, 'delivered, but SENT could not be recorded');
+      throw error;
+    });
+    if (recorded.count === 0) {
+      logger.warn({ emailId }, 'lease was taken over before SENT was recorded; a duplicate send is possible');
+    }
+    return { result: 'sent', providerMessageId: delivery.providerMessageId };
   };
+
+  async function retryWrite<T>(write: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await write();
+      } catch (error) {
+        const pause = SENT_WRITE_RETRY_DELAYS_MS[attempt];
+        if (pause === undefined) throw error;
+        await new Promise((resolve) => setTimeout(resolve, pause));
+      }
+    }
+  }
 
   /** Awaited terminal write: the job is not reported failed until FAILED is durable. */
   async function markFailed(emailId: string, claimToken: string | null, reason: string): Promise<void> {

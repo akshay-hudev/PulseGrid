@@ -222,7 +222,7 @@ except where a value is required.
 | `SMTP_GATEWAY_URL` | – | Required for `http-gateway` transport. |
 | `DELIVERY_TIMEOUT_MS` | `30000` | Per send. |
 | `DEMO_LOGIN_ENABLED` | `false` | Enables `/api/auth/demo`. |
-| `DEMO_MAX_RECIPIENTS` / `DEMO_LOGINS_PER_HOUR_PER_IP` / `DEMO_RETENTION_HOURS` | `25` / `10` / `24` | Demo limits and daily pruning. |
+| `DEMO_MAX_RECIPIENTS` / `DEMO_MAX_OPEN_EMAILS` / `DEMO_LOGINS_PER_HOUR_PER_IP` / `DEMO_RETENTION_HOURS` | `25` / `100` / `10` / `24` | Demo limits and daily pruning. Demo batches also cannot exceed the demo sender's 60/hour and 2 s gap. |
 
 **Frontend** (`frontend/.env.example`): `AUTH_SECRET`, `AUTH_URL`, `GOOGLE_CLIENT_ID`,
 `GOOGLE_CLIENT_SECRET`, `BACKEND_API_URL`, `API_INTERNAL_SECRET`, `DEMO_LOGIN_ENABLED`,
@@ -289,7 +289,7 @@ The backend is one Node service. For a free host, run every role in one process:
 
 | Setting | Value |
 |---|---|
-| Build | `npm ci && npm run build` (in `backend/`) |
+| Build | `npm ci --include=dev && npm run build` (in `backend/`; `--include=dev` because `NODE_ENV=production` would otherwise skip TypeScript) |
 | Start | `npm run start:migrate` (applies migrations, then `node dist/runtime/main.js`) |
 | Single-process flag | `PROCESS_ROLES=api,worker,reconciler` |
 | Health check | `GET /health` (liveness), `GET /ready` (Postgres + Redis) |

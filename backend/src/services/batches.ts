@@ -76,9 +76,30 @@ export async function scheduleBatch(
 
   const sender = await prisma.senderAccount.findFirst({
     where: { id: schedule.senderAccountId, userId, isActive: true },
-    select: { id: true },
+    select: { id: true, hourlyLimit: true, minDelayMs: true },
   });
   if (!sender) throw AppError.notFound('Active sender account');
+
+  if (input.isDemo) {
+    // The demo workspace is public and shared. Its sender's own defaults are the
+    // ceiling, and pending mail is capped, so one visitor cannot flood the sandbox
+    // gateway or fill the free database.
+    if (schedule.hourlyLimit > sender.hourlyLimit || schedule.delayBetweenEmailsMs < sender.minDelayMs) {
+      throw new AppError(
+        422,
+        'DEMO_LIMIT',
+        `The demo account sends at most ${sender.hourlyLimit} emails per hour, at least ${sender.minDelayMs / 1_000} s apart.`,
+      );
+    }
+    const pending = await prisma.email.count({ where: { userId, status: { in: [...CANCELLABLE, EmailStatus.SENDING] } } });
+    if (pending + schedule.recipients.length > config.DEMO_MAX_OPEN_EMAILS) {
+      throw new AppError(
+        429,
+        'DEMO_QUEUE_FULL',
+        `The shared demo workspace already has ${pending} emails waiting. Cancel some, or try again once they have been sent.`,
+      );
+    }
+  }
 
   const batchId = randomUUID();
   let batch: Batch;

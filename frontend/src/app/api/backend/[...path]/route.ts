@@ -8,6 +8,9 @@ import { auth } from '@/auth';
  * routes a user may call, and forwards with the signed-in user's id.
  */
 
+// The upstream timeout is 45 s (free-tier cold starts), so allow the function 60 s.
+export const maxDuration = 60;
+
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const ROUTES: Record<'GET' | 'POST', RegExp[]> = {
   GET: [/^senders$/, /^emails\/scheduled$/, /^emails\/history$/, /^stats$/, /^batches$/],

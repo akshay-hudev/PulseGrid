@@ -65,6 +65,8 @@ const configSchema = z
 
     DEMO_LOGIN_ENABLED: booleanFromString.default(false),
     DEMO_MAX_RECIPIENTS: z.coerce.number().int().min(1).max(1_000).default(25),
+    /** Pending (not yet sent) emails the shared demo account may hold at once. */
+    DEMO_MAX_OPEN_EMAILS: z.coerce.number().int().min(1).max(100_000).default(100),
     DEMO_LOGINS_PER_HOUR_PER_IP: z.coerce.number().int().min(1).max(1_000).default(10),
     DEMO_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
   })

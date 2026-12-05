@@ -38,7 +38,8 @@ async function schedule(
   target: AppContext,
   options: { recipients?: string[]; isDemo?: boolean; startAt?: Date; hourlyLimit?: number; delayMs?: number } = {},
 ) {
-  const { userId, senderId } = await createUser(target.prisma, { isDemo: options.isDemo ?? false });
+  // Demo batches may not exceed their sender's defaults, so give the sender loose ones.
+  const { userId, senderId } = await createUser(target.prisma, { isDemo: options.isDemo ?? false, hourlyLimit: 10_000, minDelayMs: 0 });
   const outcome = await scheduleBatch(target, {
     userId,
     isDemo: options.isDemo ?? false,
@@ -221,6 +222,48 @@ describe('processor safety rules', () => {
     const row = await context.prisma.email.findUniqueOrThrow({ where: { id: email.id } });
     expect(row.status).toBe(EmailStatus.FAILED);
     expect(row.completedAt).not.toBeNull();
+  });
+
+  it('never records a delivered email as failed when the SENT write hits a database error', async () => {
+    const transport = new FakeTransport();
+    const { batchId } = await schedule(context, { recipients: ['x@example.com'] });
+    const [email] = await emailsOf(context, batchId);
+    if (!email) throw new Error('missing email');
+
+    // The first two SENT writes fail, as during a brief database failover.
+    let failedWrites = 0;
+    const emailDelegate = context.prisma.email;
+    const flakyEmail = new Proxy(emailDelegate, {
+      get(target, property) {
+        if (property !== 'updateMany') return Reflect.get(target, property) as unknown;
+        return (args: Parameters<typeof emailDelegate.updateMany>[0]) => {
+          if (args.data.status === EmailStatus.SENT && failedWrites < 2) {
+            failedWrites += 1;
+            return Promise.reject(new Error('Connection terminated unexpectedly'));
+          }
+          return target.updateMany(args);
+        };
+      },
+    });
+    const prisma = new Proxy(context.prisma, {
+      get: (target, property) => (property === 'email' ? flakyEmail : (Reflect.get(target, property) as unknown)),
+    });
+    const processor = createEmailProcessor({
+      prisma,
+      allocator: context.allocator,
+      transport,
+      logger: context.logger,
+      config: { SENDING_LEASE_MS: 5_000, DELIVERY_MODE: 'sandbox' },
+    });
+
+    // Last attempt: a delivery error here would write FAILED, so this also proves the
+    // database error is not treated as one.
+    const outcome = await processor(fakeJob(email.id, 2, 3));
+    expect(outcome.result).toBe('sent');
+    expect(failedWrites).toBe(2);
+    expect(transport.sent).toHaveLength(1);
+    const row = await context.prisma.email.findUniqueOrThrow({ where: { id: email.id } });
+    expect([row.status, row.lastError]).toEqual([EmailStatus.SENT, null]);
   });
 
   it('refuses to send demo mail through a transport that is not a sandbox', async () => {

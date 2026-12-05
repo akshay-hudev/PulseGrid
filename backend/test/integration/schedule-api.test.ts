@@ -6,7 +6,7 @@ import { EmailStatus } from '../../src/generated/prisma/client';
 import { closeContext } from '../../src/runtime/context';
 import { createUser, resetState, SECRET, testContext } from './helpers';
 
-const context = testContext({ DEMO_MAX_RECIPIENTS: '3' });
+const context = testContext({ DEMO_MAX_RECIPIENTS: '3', DEMO_MAX_OPEN_EMAILS: '5' });
 const app = createApp(context);
 
 afterAll(async () => {
@@ -136,6 +136,19 @@ describe('POST /api/schedule', () => {
     const { userId, senderId } = await createUser(context.prisma, { isDemo: true });
     const response = await post(userId, randomUUID(), schedulePayload(senderId, { recipients: ['a@x.io', 'b@x.io', 'c@x.io', 'd@x.io'] })).expect(422);
     expect(response.body.error.code).toBe('DEMO_LIMIT');
+  });
+
+  it('holds demo batches to the demo sender\'s rate and caps pending demo mail', async () => {
+    const { userId, senderId } = await createUser(context.prisma, { isDemo: true, hourlyLimit: 60, minDelayMs: 2_000 });
+    const faster = await post(userId, randomUUID(), schedulePayload(senderId, { hourlyLimit: 61 })).expect(422);
+    expect(faster.body.error.code).toBe('DEMO_LIMIT');
+    await post(userId, randomUUID(), schedulePayload(senderId, { hourlyLimit: 60, delayBetweenEmailsMs: 1_999 })).expect(422);
+
+    // DEMO_MAX_OPEN_EMAILS is 5 here: one batch of 3 fits, a second would make 6.
+    await post(userId, randomUUID(), schedulePayload(senderId, { hourlyLimit: 60 })).expect(201);
+    const full = await post(userId, randomUUID(), schedulePayload(senderId, { hourlyLimit: 60, subject: 'Second' })).expect(429);
+    expect(full.body.error.code).toBe('DEMO_QUEUE_FULL');
+    expect(await context.prisma.batch.count({ where: { userId } })).toBe(1);
   });
 });
 
