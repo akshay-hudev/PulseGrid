@@ -91,6 +91,11 @@ function main(): void {
   };
 
   process.once('SIGTERM', () => void shutdown('SIGTERM'));
+  // Windows has no SIGTERM; a parent process (the load test, a process manager)
+  // can ask for a graceful stop over the IPC channel instead.
+  process.on('message', (message) => {
+    if (message === 'shutdown') void shutdown('ipc');
+  });
   process.once('SIGINT', () => void shutdown('SIGINT'));
   process.on('unhandledRejection', (error) => {
     logger.fatal(errorFields(error), 'unhandled promise rejection');
