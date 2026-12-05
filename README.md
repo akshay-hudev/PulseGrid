@@ -29,8 +29,11 @@ Next.js · Express 5 · BullMQ · PostgreSQL 16 (Prisma 7) · Redis 7 · TypeScr
 
 ## Live demo
 
-- Frontend: https://pulse-grid-hazel.vercel.app (Vercel). The hosted API and worker
-  for this version are being redeployed; until that is done, use the local stack below.
+- Frontend: https://pulse-grid-hazel.vercel.app (Vercel).
+- API, worker and reconciler: https://pulsegrid-api-68w5.onrender.com (one Render free web
+  service; `/health`, `/ready`). Postgres on Neon (us-west-2), Redis on Render Key Value.
+  On the free plan the API sleeps after 15 minutes without traffic; the first request
+  wakes it in about 40 seconds (see [Known limitations](#known-limitations-and-future-work)).
 - **Demo workspace:** "Open the demo workspace" on the sign-in page logs you into a
   shared, seeded account without Google. It is rate-limited per visitor, capped at 25
   recipients per batch, cleared daily, and its mail only ever goes to the
@@ -299,10 +302,19 @@ The backend is one Node service. For a free host, run every role in one process:
 
 Redis must not evict keys (`maxmemory-policy noeviction`). A free web service that
 sleeps when idle also pauses the worker; emails due during that time go out when it
-wakes.
+wakes (see Known limitations).
 
 ## Known limitations and future work
 
+- **The free hosting sleeps.** The live API, worker and reconciler share one Render free
+  web service, which stops after 15 minutes without HTTP traffic and wakes on the next
+  request (about 40 s). While it sleeps nothing is sent: jobs wait in Redis and rows
+  wait in Postgres. On wake the worker runs every overdue job at once (still within the
+  sender's limits) and the reconciler re-enqueues anything Redis lost. An email
+  scheduled for a quiet period therefore goes out late, when someone next opens the
+  app, not on time. Render's free Key Value also keeps no data across restarts, which
+  resets the queue (rebuilt from Postgres) and the rate window (see below). A paid
+  always-on instance, or a separate worker, removes this.
 - **At-least-once, not exactly-once.** A crash after the SMTP server accepts a message
   can send it twice (same Message-ID). An outbox with a provider that supports
   idempotency keys would close this.
