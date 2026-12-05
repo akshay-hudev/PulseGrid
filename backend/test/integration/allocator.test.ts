@@ -14,6 +14,24 @@ beforeEach(async () => {
   await redis.flushdb();
 });
 
+/** Redis server time in ms: the allocator's clock, which may differ from this host's. */
+async function redisNow(): Promise<number> {
+  const [seconds, micros] = await redis.time();
+  return Number(seconds) * 1_000 + Math.floor(Number(micros) / 1_000);
+}
+
+/**
+ * Sleeps until Redis time reaches `at`. Docker Desktop's VM clock can drift from
+ * the host clock, so sleeping by Date.now() alone would wake callers early.
+ */
+async function sleepUntil(at: number): Promise<void> {
+  for (;;) {
+    const now = await redisNow();
+    if (now >= at) return;
+    await sleep(Math.min(at - now, 1_000));
+  }
+}
+
 /** Highest number of grants inside any half-open window (t - window, t]. */
 function maxInAnyWindow(grants: number[], windowMs: number): number {
   const sorted = [...grants].sort((a, b) => a - b);
@@ -60,7 +78,7 @@ async function drain(
         return;
       }
       denials += 1;
-      await sleep(Math.max(0, result.retryAt.getTime() - Date.now()));
+      await sleepUntil(result.retryAt.getTime());
     }
   }
 
@@ -91,7 +109,7 @@ describe('SendSlotAllocator', () => {
     // not at the next wall-clock boundary.
     expect(denied.retryAt.getTime()).toBe(first.at.getTime() + 1_000);
 
-    await sleep(denied.retryAt.getTime() - Date.now() + 5);
+    await sleepUntil(denied.retryAt.getTime());
     expect((await request('d')).granted).toBe(true);
   });
 
@@ -157,8 +175,9 @@ describe('SendSlotAllocator', () => {
         expect(maxInAnyWindow(grants, windowMs)).toBeLessThanOrEqual(scenario.limit);
         expect(minGap(grants)).toBeGreaterThanOrEqual(scenario.minGapMs);
         // Liveness, not exactness: each job is denied a small, bounded number of
-        // times. Extra denials come from timer jitter (setTimeout on Windows fires
-        // ~12 ms late) and host/Redis clock skew, not from a shared retry time.
+        // times. Extra denials beyond the first come from timer jitter (a woken
+        // job that is a few ms late collides with the next slot), not from a
+        // shared retry time.
         expect(denials / scenario.jobs).toBeLessThan(4);
       }
     },
@@ -192,7 +211,7 @@ describe('SendSlotAllocator', () => {
     await allocator.acquire({ senderId, jobId: 'granted', limit: 10, minGapMs: 100 });
     const abandoned = await allocator.acquire({ senderId, jobId: 'abandoned', limit: 10, minGapMs: 100 });
     if (abandoned.granted) throw new Error('expected a reservation');
-    await sleep(abandoned.retryAt.getTime() - Date.now() + 110);
+    await sleepUntil(abandoned.retryAt.getTime() + 100);
     // The owner of the reservation never came back; a newcomer is not stuck behind it.
     expect((await allocator.acquire({ senderId, jobId: 'newcomer', limit: 10, minGapMs: 100 })).granted).toBe(true);
   });
