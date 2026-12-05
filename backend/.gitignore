@@ -47,3 +47,5 @@ playground/
 .claude/
 .windsurf/
 skills-lock.json
+loadtest/results/*.json
+!loadtest/results/.gitkeep

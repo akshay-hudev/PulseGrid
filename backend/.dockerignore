@@ -1,9 +1,11 @@
 node_modules
 dist
+coverage
 .env
+.env.*
+!.env.example
 .git
-.agents
-.claude
-.windsurf
-logs
-npm-debug.log*
+src/generated
+test
+loadtest
+*.log

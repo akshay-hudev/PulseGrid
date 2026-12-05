@@ -1,40 +1,56 @@
-import { signIn } from '@/auth';
-import { ArrowRight, Check, Clock3, Orbit } from 'lucide-react';
+import { auth, demoLoginEnabled, signIn } from '@/auth';
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { redirect } from 'next/navigation';
 
-export default function LoginPage() {
+export const metadata: Metadata = { title: 'Sign in · PulseGrid' };
+
+const ERRORS: Record<string, string> = {
+  demo_rate_limited: 'Too many demo sign-ins from your network. Please try again in an hour.',
+  demo_unavailable: 'The demo workspace is unavailable right now.',
+  CredentialsSignin: 'The demo workspace is unavailable right now.',
+  OAuthSignin: 'Google sign-in could not start. Please try again.',
+  Configuration: 'Sign-in is not configured on this deployment.',
+};
+
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; code?: string }> }) {
+  const session = await auth();
+  if (session?.user) redirect('/dashboard');
+  const { error, code } = await searchParams;
+  const message = (code && ERRORS[code]) || (error && (ERRORS[error] ?? 'Sign-in failed. Please try again.'));
+
   return (
-    <main className="login-shell">
-      <div className="noise" aria-hidden="true" />
-      <section className="login-stage">
-        <div className="brand-mark"><Orbit size={21} /> PULSEGRID</div>
-        <div className="login-copy">
-          <p className="eyebrow"><span /> EMAIL SCHEDULER</p>
-          <h1>Send the list.<br /><em>At the right time.</em></h1>
-          <p className="login-lede">
-            Upload recipients, choose a start time, and watch each email move
-            through the queue. That&apos;s it.
-          </p>
-          <div className="system-readout">
-            <div><Clock3 size={16} /><span>Delayed scheduling</span><strong>READY</strong></div>
-            <div><Check size={16} /><span>Send history</span><strong>INCLUDED</strong></div>
-          </div>
-        </div>
+    <main className="auth-page">
+      <Link href="/" className="brand">PulseGrid</Link>
+      <section className="auth-card" aria-labelledby="signin-title">
+        <h1 id="signin-title">Sign in</h1>
+        <p className="muted">Your batches and history are private to your account.</p>
+        {message && <p className="form-error" role="alert">{message}</p>}
         <form
           action={async () => {
             'use server';
             await signIn('google', { redirectTo: '/dashboard' });
           }}
-          className="login-card"
         >
-          <span className="card-index">SIGN IN</span>
-          <div className="google-glyph" aria-hidden="true">G</div>
-          <h2>Open your email queue</h2>
-          <p>Use Google to sign in. We only use your account for authentication.</p>
-          <button type="submit" className="primary-action">
-            Continue with Google <ArrowRight size={17} />
-          </button>
-          <small>OAuth 2.0 · We do not store your Google password</small>
+          <button type="submit" className="button button-primary button-block">Continue with Google</button>
         </form>
+        {demoLoginEnabled && (
+          <>
+            <div className="divider"><span>or</span></div>
+            <form
+              action={async () => {
+                'use server';
+                await signIn('demo', { redirectTo: '/dashboard' });
+              }}
+            >
+              <button type="submit" className="button button-secondary button-block">Open the demo workspace</button>
+            </form>
+            <p className="hint">
+              No account needed. The demo workspace is shared, limited to small batches, cleared daily,
+              and its mail is captured by the Ethereal sandbox instead of being delivered.
+            </p>
+          </>
+        )}
       </section>
     </main>
   );

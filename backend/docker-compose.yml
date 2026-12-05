@@ -1,15 +1,45 @@
+# Local stack. The API and the worker run as separate containers; scale workers with
+#   docker compose up --build --scale worker=3
+# Mail goes to Mailpit, a local SMTP sink: open http://localhost:8025 to read it.
+# Requires backend/.env with API_INTERNAL_SECRET (see .env.example).
+
+x-backend: &backend
+  build:
+    context: .
+  restart: unless-stopped
+  environment: &backend-env
+    NODE_ENV: production
+    LOG_LEVEL: info
+    DATABASE_URL: postgresql://pulsegrid:pulsegrid_dev_only@postgres:5432/pulsegrid?schema=public
+    REDIS_URL: redis://redis:6379
+    API_INTERNAL_SECRET: ${API_INTERNAL_SECRET:?set API_INTERNAL_SECRET in backend/.env}
+    CORS_ORIGINS: http://127.0.0.1:3000
+    DELIVERY_TRANSPORT: smtp
+    # Mailpit captures mail and never relays it, so it counts as a sandbox host.
+    DELIVERY_MODE: sandbox
+    SMTP_HOST: mailpit
+    SMTP_PORT: "1025"
+    DEMO_LOGIN_ENABLED: "true"
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: pulsegrid
       POSTGRES_USER: pulsegrid
-      POSTGRES_PASSWORD: pulsegrid_dev_only_change_me
+      POSTGRES_PASSWORD: pulsegrid_dev_only
     ports:
       - "5432:5432"
     volumes:
-      - pulsegrid_postgres_data:/var/lib/postgresql/data
+      - pulsegrid_postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pulsegrid -d pulsegrid"]
       interval: 5s
@@ -17,85 +47,59 @@ services:
       retries: 10
 
   redis:
-    image: redis:7.4-alpine
+    image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     ports:
       - "6379:6379"
     volumes:
-      - pulsegrid_redis_data:/data
+      - pulsegrid_redis:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
   migrate:
     build:
       context: .
-      target: migration
-    env_file: .env
     environment:
-      DATABASE_URL: postgresql://pulsegrid:pulsegrid_dev_only_change_me@postgres:5432/pulsegrid?schema=public
+      DATABASE_URL: postgresql://pulsegrid:pulsegrid_dev_only@postgres:5432/pulsegrid?schema=public
+    command: ["npx", "prisma", "migrate", "deploy", "--config", "prisma7.config.ts"]
     depends_on:
       postgres:
         condition: service_healthy
 
   api:
-    build:
-      context: .
-      target: runner
-    restart: unless-stopped
-    env_file: .env
+    <<: *backend
     environment:
-      DATABASE_URL: postgresql://pulsegrid:pulsegrid_dev_only_change_me@postgres:5432/pulsegrid?schema=public
-      REDIS_URL: redis://redis:6379
-      PORT: 4000
-    command: ["npm", "start"]
+      <<: *backend-env
+      PROCESS_ROLES: api,reconciler
     ports:
       - "4000:4000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    stop_grace_period: 30s
 
   worker:
-    build:
-      context: .
-      target: runner
-    restart: unless-stopped
-    env_file: .env
+    <<: *backend
     environment:
-      DATABASE_URL: postgresql://pulsegrid:pulsegrid_dev_only_change_me@postgres:5432/pulsegrid?schema=public
-      REDIS_URL: redis://redis:6379
-      SMTP_GATEWAY_URL: http://frontend:3000/api/internal/email-delivery
-    command: ["npm", "run", "start:worker"]
-    depends_on:
-      api:
-        condition: service_started
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      frontend:
-        condition: service_started
-
-  frontend:
-    build: ../frontend
-    restart: unless-stopped
-    env_file: ../frontend/.env.local
-    environment:
-      BACKEND_API_URL: http://api:4000
-      AUTH_URL: http://localhost:3000
-    ports:
-      - "3000:3000"
-    depends_on:
-      api:
-        condition: service_started
+      <<: *backend-env
+      PROCESS_ROLES: worker
+      WORKER_CONCURRENCY: "10"
+    # Must exceed SHUTDOWN_TIMEOUT_MS (20 s) so in-flight sends can finish.
+    stop_grace_period: 30s
 
 volumes:
-  pulsegrid_postgres_data:
-  pulsegrid_redis_data:
+  pulsegrid_postgres:
+  pulsegrid_redis:
