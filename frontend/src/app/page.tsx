@@ -90,6 +90,17 @@ export default async function Home() {
           </div>
         </section>
 
+        <section className="section" aria-labelledby="measured-title">
+          <h2 id="measured-title">Measured, not estimated</h2>
+          <p className="lede">
+            A load test runs the real API and worker processes against Postgres, Redis and a recording SMTP sink. On a
+            laptop, one worker process delivered 109-118 emails per second and four delivered 213-261. Across every
+            scenario of three runs, including four workers competing for a binding cap, the recorded grants broke the
+            rolling-window cap or the minimum gap zero times.
+          </p>
+          <a href={`${REPO}/blob/main/docs/PERFORMANCE.md`}>Method, machine and all results</a>
+        </section>
+
         <section className="section" aria-labelledby="limits-title">
           <h2 id="limits-title">Known limits</h2>
           <ul className="limits">

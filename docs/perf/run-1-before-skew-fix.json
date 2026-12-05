@@ -1,0 +1,106 @@
+{
+  "machine": {
+    "cpu": "12th Gen Intel(R) Core(TM) i5-1235U",
+    "logicalCores": 12,
+    "memoryGb": 16,
+    "platform": "Windows_NT 10.0.26300",
+    "node": "v22.14.0",
+    "sinkLatencyMs": 50
+  },
+  "runs": [
+    {
+      "name": "throughput, 1 worker",
+      "workers": 1,
+      "senders": 20,
+      "emailsPerSender": 100,
+      "delayMs": 0,
+      "limitPerWindow": 10000,
+      "windowMs": 3600000,
+      "concurrencyPerWorker": 10,
+      "totalEmails": 2000,
+      "sent": 2000,
+      "received": 2000,
+      "duplicateDeliveries": 0,
+      "throughputPerSecond": 108.7,
+      "durationSeconds": 18.39,
+      "driftMs": {
+        "p50": 11403,
+        "p95": 18892,
+        "p99": 19521,
+        "max": 19712
+      },
+      "allocatorDenialsPerEmail": 0,
+      "overGrants": {
+        "windowViolations": 0,
+        "gapViolations": 0
+      }
+    },
+    {
+      "name": "throughput, 4 workers",
+      "workers": 4,
+      "senders": 20,
+      "emailsPerSender": 100,
+      "delayMs": 0,
+      "limitPerWindow": 10000,
+      "windowMs": 3600000,
+      "concurrencyPerWorker": 10,
+      "totalEmails": 2000,
+      "sent": 2000,
+      "received": 2000,
+      "duplicateDeliveries": 0,
+      "throughputPerSecond": 252.7,
+      "durationSeconds": 7.91,
+      "driftMs": {
+        "p50": 4506,
+        "p95": 8099,
+        "p99": 8340,
+        "max": 8396
+      },
+      "allocatorDenialsPerEmail": 0,
+      "overGrants": {
+        "windowViolations": 0,
+        "gapViolations": 0
+      }
+    },
+    {
+      "name": "rate cap binding (30 per 10 s window, 100 ms gap), 4 workers",
+      "workers": 4,
+      "senders": 5,
+      "emailsPerSender": 120,
+      "delayMs": 100,
+      "limitPerWindow": 30,
+      "windowMs": 10000,
+      "concurrencyPerWorker": 10,
+      "totalEmails": 600,
+      "sent": 600,
+      "received": 600,
+      "duplicateDeliveries": 0,
+      "throughputPerSecond": 17.1,
+      "durationSeconds": 35.02,
+      "driftMs": {
+        "p50": 9816,
+        "p95": 23881,
+        "p99": 24600,
+        "max": 25551
+      },
+      "allocatorDenialsPerEmail": 7.67,
+      "overGrants": {
+        "windowViolations": 0,
+        "gapViolations": 0
+      }
+    }
+  ],
+  "ingest": {
+    "name": "API ingest: POST /api/schedule, 10 recipients per batch, 20 connections, 2,000 requests",
+    "requestsPerSecond": 133.34,
+    "latencyMs": {
+      "p50": 138,
+      "p97_5": 274,
+      "p99": 302
+    },
+    "non2xx": 0,
+    "errors": 0,
+    "batchesStored": 2000,
+    "emailsStored": 20000
+  }
+}

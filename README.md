@@ -265,7 +265,21 @@ builds on every pull request and push to `main`.
 
 Measured with [`backend/loadtest/run.ts`](backend/loadtest/run.ts): the real API and
 worker processes, real Postgres and Redis, and an SMTP sink that records when each
-Message-ID arrives. Full method, machine and numbers: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+Message-ID arrives. Full method, machine, all three runs and their anomalies:
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+On a 12th-gen Core i5 laptop (Postgres and Redis in Docker on the same machine, SMTP sink
+answering in 50 ms):
+
+| | Measured |
+|---|---|
+| 2,000 emails due at once, 1 worker (10 concurrent jobs) | 109-118 emails/s |
+| Same, 4 worker processes | 213-261 emails/s |
+| Drift p95 for that backlog, 1 vs 4 workers | 16.7-18.9 s vs 8.1-10.0 s |
+| Rate cap binding (5 senders, 30 per window, 100 ms gap, 4 workers) | 16-17.5 emails/s, the configured ceiling |
+| Window or gap violations, every scenario of every run | **0** |
+| Allocator denials per email under contention | 4.9 (7.7 before the clock-skew fix) |
+| `POST /api/schedule`, 10 recipients, 20 connections | 69-133 requests/s, p99 0.3-1.8 s |
 
 ## Deployment
 
