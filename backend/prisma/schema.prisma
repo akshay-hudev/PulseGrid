@@ -7,6 +7,12 @@ datasource db {
   provider = "postgresql"
 }
 
+/// Lifecycle of a single recipient row.
+///   SCHEDULED -> QUEUED -> SENDING -> SENT
+///                  |   ^      |
+///                  v   |      v
+///               RETRYING   FAILED
+/// SCHEDULED / QUEUED / RETRYING -> CANCELLED (user action)
 enum EmailStatus {
   SCHEDULED
   QUEUED
@@ -21,51 +27,14 @@ model User {
   id             String          @id @default(uuid()) @db.Uuid
   name           String?
   email          String          @unique
-  emailVerified  DateTime?       @db.Timestamptz(3)
   image          String?
+  /// The shared recruiter demo account. Its mail is only ever delivered to the sandbox.
+  isDemo         Boolean         @default(false)
   createdAt      DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime        @updatedAt @db.Timestamptz(3)
-  accounts       Account[]
-  sessions       Session[]
   senderAccounts SenderAccount[]
+  batches        Batch[]
   emails         Email[]
-}
-
-model Account {
-  id                String  @id @default(uuid()) @db.Uuid
-  userId            String  @db.Uuid
-  type              String
-  provider          String
-  providerAccountId String
-  refresh_token     String? @db.Text
-  access_token      String? @db.Text
-  expires_at        Int?
-  token_type        String?
-  scope             String?
-  id_token          String? @db.Text
-  session_state     String?
-  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([provider, providerAccountId])
-  @@index([userId])
-}
-
-model Session {
-  id           String   @id @default(uuid()) @db.Uuid
-  sessionToken String   @unique
-  userId       String   @db.Uuid
-  expires      DateTime @db.Timestamptz(3)
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-}
-
-model VerificationToken {
-  identifier String
-  token      String   @unique
-  expires    DateTime @db.Timestamptz(3)
-
-  @@unique([identifier, token])
 }
 
 model SenderAccount {
@@ -73,48 +42,73 @@ model SenderAccount {
   userId      String   @db.Uuid
   email       String
   displayName String?
+  /// Defaults offered in the compose form. Each batch snapshots its own limits.
   hourlyLimit Int
   minDelayMs  Int
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @db.Timestamptz(3)
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  batches     Batch[]
   emails      Email[]
 
   @@unique([userId, email])
   @@index([userId, isActive])
 }
 
+/// One POST /api/schedule request. The (userId, idempotencyKey) pair makes the
+/// request idempotent; requestHash detects a key being reused for a different payload.
+model Batch {
+  id                   String        @id @default(uuid()) @db.Uuid
+  userId               String        @db.Uuid
+  senderAccountId      String        @db.Uuid
+  idempotencyKey       String
+  requestHash          String        @db.Char(64)
+  subject              String
+  textBody             String        @db.Text
+  htmlBody             String?       @db.Text
+  startAt              DateTime      @db.Timestamptz(3)
+  delayBetweenEmailsMs Int
+  hourlyLimit          Int
+  recipientCount       Int
+  createdAt            DateTime      @default(now()) @db.Timestamptz(3)
+  user                 User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  senderAccount        SenderAccount @relation(fields: [senderAccountId], references: [id], onDelete: NoAction)
+  emails               Email[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt(sort: Desc)])
+}
+
 model Email {
   id                String        @id @default(uuid()) @db.Uuid
   userId            String        @db.Uuid
   senderAccountId   String        @db.Uuid
-  batchId           String?       @db.Uuid
-  bullmqJobId       String        @unique
-  idempotencyKey    String        @unique
-  fromEmail         String
+  batchId           String        @db.Uuid
   toEmail           String
-  subject           String
-  textBody          String        @db.Text
-  htmlBody          String?       @db.Text
   scheduledAt       DateTime      @db.Timestamptz(3)
   status            EmailStatus   @default(SCHEDULED)
   attemptCount      Int           @default(0)
-  maxAttempts       Int           @default(5)
   lastAttemptAt     DateTime?     @db.Timestamptz(3)
   nextAttemptAt     DateTime?     @db.Timestamptz(3)
+  /// Lease on a SENDING row: who claimed it and when. A stale lease means the
+  /// worker died mid-send and the reconciler may hand the row to another worker.
+  claimToken        String?       @db.Uuid
+  claimedAt         DateTime?     @db.Timestamptz(3)
   sentAt            DateTime?     @db.Timestamptz(3)
+  /// Set when the row reaches SENT, FAILED or CANCELLED. Drives history ordering.
+  completedAt       DateTime?     @db.Timestamptz(3)
   providerMessageId String?
   previewUrl        String?
   lastError         String?       @db.Text
   createdAt         DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime      @updatedAt @db.Timestamptz(3)
-  version           Int           @default(0)
   user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  senderAccount     SenderAccount @relation(fields: [senderAccountId], references: [id], onDelete: Restrict)
+  senderAccount     SenderAccount @relation(fields: [senderAccountId], references: [id], onDelete: NoAction)
+  batch             Batch         @relation(fields: [batchId], references: [id], onDelete: Cascade)
 
+  @@unique([batchId, toEmail])
   @@index([userId, status, scheduledAt])
-  @@index([senderAccountId, status, scheduledAt])
-  @@index([batchId])
-  @@index([status, nextAttemptAt])
+  @@index([userId, completedAt(sort: Desc), id(sort: Desc)])
+  @@index([status, id])
 }
