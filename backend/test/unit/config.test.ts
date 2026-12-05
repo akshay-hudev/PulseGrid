@@ -50,10 +50,11 @@ describe('loadConfig', () => {
     expect(issuesFor({ ...valid, PROCESS_ROLES: 'worker', DELIVERY_TRANSPORT: 'http-gateway' }).join()).toMatch(/SMTP_GATEWAY_URL/);
   });
 
-  it('refuses sandbox mode with a non-Ethereal SMTP host in production', () => {
-    const production = { ...valid, NODE_ENV: 'production', CORS_ORIGINS: 'https://app.example.com', PROCESS_ROLES: 'worker' };
-    expect(issuesFor({ ...production, SMTP_HOST: 'smtp.gmail.com' }).join()).toMatch(/sandbox/);
-    expect(issuesFor({ ...production, SMTP_HOST: 'smtp.ethereal.email' })).toEqual([]);
+  it('refuses sandbox mode with an SMTP host that relays to real inboxes', () => {
+    const worker = { ...valid, PROCESS_ROLES: 'worker' };
+    expect(issuesFor({ ...worker, SMTP_HOST: 'smtp.gmail.com' }).join()).toMatch(/sandbox/);
+    expect(issuesFor({ ...worker, SMTP_HOST: 'smtp.ethereal.email' })).toEqual([]);
+    expect(issuesFor({ ...worker, SMTP_HOST: 'smtp.gmail.com', DELIVERY_MODE: 'live' })).toEqual([]);
   });
 
   it('rejects localhost CORS origins in production', () => {

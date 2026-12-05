@@ -51,8 +51,10 @@ const configSchema = z
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(20_000),
 
     DELIVERY_TRANSPORT: z.enum(['smtp', 'http-gateway']).default('smtp'),
-    /** sandbox: only Ethereal (or a local sink outside production) may receive mail. */
+    /** sandbox: mail may only go to an SMTP host listed in SANDBOX_SMTP_HOSTS. */
     DELIVERY_MODE: z.enum(['sandbox', 'live']).default('sandbox'),
+    /** Hosts that capture mail instead of relaying it (Ethereal, local sinks). */
+    SANDBOX_SMTP_HOSTS: commaList.default(['smtp.ethereal.email', 'localhost', '127.0.0.1', 'mailpit']),
     DELIVERY_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(30_000),
     SMTP_HOST: z.string().min(1).optional(),
     SMTP_PORT: z.coerce.number().int().min(1).max(65_535).default(587),
@@ -82,13 +84,13 @@ const configSchema = z
       runsWorker &&
       config.DELIVERY_MODE === 'sandbox' &&
       config.DELIVERY_TRANSPORT === 'smtp' &&
-      config.NODE_ENV === 'production' &&
-      config.SMTP_HOST !== 'smtp.ethereal.email'
+      config.SMTP_HOST &&
+      !config.SANDBOX_SMTP_HOSTS.includes(config.SMTP_HOST)
     ) {
       context.addIssue({
         code: 'custom',
         path: ['SMTP_HOST'],
-        message: 'DELIVERY_MODE=sandbox only allows smtp.ethereal.email in production',
+        message: `DELIVERY_MODE=sandbox only allows these hosts: ${config.SANDBOX_SMTP_HOSTS.join(', ')}`,
       });
     }
     if (config.NODE_ENV === 'production' && config.CORS_ORIGINS.some((origin) => origin.includes('localhost'))) {

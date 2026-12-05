@@ -189,9 +189,8 @@ export function createTransport(config: Config): DeliveryTransport {
     return new HttpGatewayTransport(config.SMTP_GATEWAY_URL, config.API_INTERNAL_SECRET, config.DELIVERY_TIMEOUT_MS);
   }
   if (!config.SMTP_HOST) throw new Error('SMTP_HOST is required');
-  // In production, DELIVERY_MODE=sandbox is only accepted with the Ethereal host (see config/env.ts),
-  // so "sandbox" here always means a mailbox nobody outside the project can read.
-  const sandbox = config.DELIVERY_MODE === 'sandbox' || config.SMTP_HOST === ETHEREAL_HOST;
+  // A sandbox host captures mail instead of relaying it (Ethereal, Mailpit, ...).
+  const sandbox = config.SANDBOX_SMTP_HOSTS.includes(config.SMTP_HOST);
   return new SmtpTransport({
     host: config.SMTP_HOST,
     port: config.SMTP_PORT,

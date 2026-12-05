@@ -17,7 +17,8 @@
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:all": "vitest run",
-    "loadtest": "tsx loadtest/run.ts"
+    "loadtest": "tsx loadtest/run.ts",
+    "start:migrate": "prisma migrate deploy --config prisma7.config.ts && node dist/runtime/main.js"
   },
   "license": "UNLICENSED",
   "dependencies": {
