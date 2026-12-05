@@ -85,7 +85,7 @@ export function EmailTable({ view, emails, loading, hasMore, loadingMore, onLoad
             <th scope="col">Subject</th>
             <th scope="col">{view === 'upcoming' ? 'Planned' : 'Finished'}</th>
             <th scope="col">Status</th>
-            <th scope="col">Attempts</th>
+            <th scope="col" className="numeric">Attempts</th>
             <th scope="col"><span className="sr-only">Actions</span></th>
           </tr>
         </thead>

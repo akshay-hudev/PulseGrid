@@ -49,10 +49,14 @@ export function PulseDashboard({ user, demoMaxRecipients }: PulseDashboardProps)
   // Polling only refreshes the first page; once the user loads more we keep their place.
   const pagesLoaded = useRef(1);
   const tabRefs = useRef<Record<View, HTMLButtonElement | null>>({ upcoming: null, history: null });
+  // Responses can arrive out of order (a slow poll, then a tab switch). Only the
+  // most recently started request may update state.
+  const latestRequest = useRef(0);
 
   const refresh = useCallback(async (options: { quiet?: boolean } = {}) => {
     if (!options.quiet) setLoading(true);
     setRefreshing(true);
+    const requestNumber = ++latestRequest.current;
     const path = VIEWS.find((candidate) => candidate.id === view)?.path ?? 'emails/scheduled';
     try {
       const [page, statResponse, batchResponse, senderResponse] = await Promise.all([
@@ -61,6 +65,7 @@ export function PulseDashboard({ user, demoMaxRecipients }: PulseDashboardProps)
         apiFetch<{ items: BatchItem[] }>('batches?limit=5'),
         apiFetch<{ items: SenderAccount[] }>('senders'),
       ]);
+      if (requestNumber !== latestRequest.current) return;
       setEmails(page);
       setStats(statResponse.counts);
       setBatches(batchResponse.items);
@@ -68,10 +73,14 @@ export function PulseDashboard({ user, demoMaxRecipients }: PulseDashboardProps)
       setError(null);
       setLastUpdated(new Date());
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Could not reach the scheduler.');
+      if (requestNumber === latestRequest.current) {
+        setError(caught instanceof ApiError ? caught.message : 'Could not reach the scheduler.');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestNumber === latestRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [view]);
 
@@ -227,8 +236,8 @@ export function PulseDashboard({ user, demoMaxRecipients }: PulseDashboardProps)
           onScheduled={(message) => {
             setComposeOpen(false);
             setNotice(message);
-            setView('upcoming');
-            void refresh({ quiet: true });
+            if (view === 'upcoming') void refresh({ quiet: true });
+            else setView('upcoming');
           }}
         />
       )}
